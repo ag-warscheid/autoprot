@@ -273,7 +273,7 @@ def limma(
     coef: str = None,
     print_r: bool = False,
     return_cols: bool = False,
-    backend: Literal["R", "py"] = "R",
+    backend: Literal["r", "R", "py", "Py", "PY"] = "r",
 ):
     # sourcery skip: extract-method, inline-immediately-returned-variable
     # noinspection PyUnresolvedReferences
@@ -297,7 +297,7 @@ def limma(
         The coefficients serving as the basis for calculating p-vlaues and fold-changes from the eBayes.
         Must refer to design matrix colnames. If no custom design is specified the default coeficient is "coef".
         Differences are indicated e.g. by "CondA-CondB". See https://rdrr.io/bioc/limma/man/toptable.html for details.
-        With ``backend='R'`` the string is passed to limma's ``makeContrasts`` as-is. With
+        With ``backend='r'`` the string is passed to limma's ``makeContrasts`` as-is. With
         ``backend='py'`` it is passed to limma_py's ``make_contrasts``, which evaluates it as a
         Python expression against the design matrix column names, so the column names of a
         custom design must be valid Python identifiers for the contrasts to be parsed.
@@ -307,13 +307,13 @@ def limma(
     print_r : bool, optional
         Whether to print the R output.
         The default is False.
-        Only has an effect when ``backend='R'``.
+        Only has an effect when ``backend='r'``.
     return_cols : bool, optional
         Whether to return the columns of the output DataFrame excluding "UID".
-    backend : str, optional
-        'R' or 'py'. The default is "R" (case insensitive).
+    backend : {'r', 'py'}, optional
+        The default is 'r'. The value is case insensitive, so 'R' is also accepted.
 
-        - 'R': uses the R limma package via a local R installation (as before).
+        - 'r': uses the R limma package via a local R installation (as before).
         - 'py': uses the pure Python `limma_py` package (https://github.com/wd1566/limma_py), which
           re-implements limma in Python, without requiring an R installation. Requires the
           `limma_py` package to be installed, e.g. with `pip install limma_py` (or `pip install
@@ -326,7 +326,7 @@ def limma(
           observations (e.g. due to missing values). The 'py' backend therefore always uses the
           legacy `fitFDist` path instead. logFC estimates agree between backends up to floating-point
           precision (they are least-squares solutions to the same problem), but moderated t
-          statistics/p-values may differ from `backend='R'` whenever any gene has missing values.
+          statistics/p-values may differ from `backend='r'` whenever any gene has missing values.
         - Non-numeric cells are treated as missing values (with a `UserWarning`); use np.nan or
           clean the data upstream if that is not intended.
         - Confidence intervals (CI.L/CI.R) and FDR-adjusted p-values (adj.P.Val) are computed
@@ -383,7 +383,7 @@ def limma(
     backend = str(backend).lower()
     if backend not in ("r", "py"):
         raise ValueError(
-            'Please supply either "R" or "py" as value for the backend argument'
+            'Please supply either "r" or "py" as value for the backend argument'
         )
 
     df = df.copy()
@@ -519,7 +519,7 @@ def _limma_py(
         raise ImportError(
             "limma with backend='py' requires the 'limma_py' package "
             "(https://github.com/wd1566/limma_py). Install it with `pip install limma_py` "
-            "(or `pip install autoprot[limma]`), or use backend='R' (default) to run "
+            "(or `pip install autoprot[limma]`), or use backend='r' (default) to run "
             "limma through a local R installation."
         ) from e
 
@@ -590,7 +590,7 @@ def _limma_py(
             "Some genes have different residual degrees of freedom (e.g. due to missing "
             "values). limma_py does not implement limma's fitFDistUnequalDF1, so the "
             "legacy fitFDist variance moderation is used instead; moderated statistics "
-            "may differ slightly from backend='R'.",
+            "may differ slightly from backend='r'.",
             stacklevel=2,
         )
 

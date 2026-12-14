@@ -27,6 +27,7 @@ dependencies = [
     "numpy>=1.22.3",
     "pandas>=2.0.0",
     "plotly>=5.8.0",
+    "qnorm>=1.0.0",
     "requests>=2.31.0",
     "scikit-learn>=1.0.1",
     "scipy>=1.7.3",

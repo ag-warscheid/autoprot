@@ -80,11 +80,10 @@ def loading_norm(
 def quantile_norm(
     df,
     cols: Union[list[str], pd.Index],
-    return_cols=False,
-    backend="r",
+    return_cols: bool = False,
+    backend: Literal["r", "R", "py", "Py", "PY"] = "r",
     print_r: bool = False,
 ):
-    # noinspection PyUnresolvedReferences
     r"""
     Perform quantile normalization.
 
@@ -92,31 +91,36 @@ def quantile_norm(
     ----------
     df : pd.DataFrame
         Input dataframe.
-    cols : list of str
-        Colnames to perform normlisation on.
+    cols : list of str or pd.Index
+        Column names to normalize.
     return_cols : bool, optional
-        if True also the column names of the normalized columns are returned.
-        The default is False.
-    backend : str, optional
-        'py' or 'r'. The default is "r".
-        While the python implementation is much faster than r (since R is executed in a subroutine), the
-        R Function handles NaNs in a more sophisticated manner than the python function (which just ignores NaNs)
+        If True, also return the names of the normalized columns. Default is False.
+    backend : {'r', 'py'}, optional
+        'r' uses limma via R (the default); 'py' uses the qnorm package without R.
+        The value is case insensitive, so 'R' is also accepted.
     print_r : bool
-        Whether to return output from the R command line. Default is False.
+        Whether to print output from the R command line. Only used by the R backend.
+        Default is False.
 
     Returns
     -------
     pd.DataFrame
-        The original dataframe with extra columns _normalized.
+        The original dataframe with extra columns suffixed with _normalized.
+    list of str
+        Names of the normalized columns, if return_cols is True.
 
     Notes
     -----
     The quantile normalization forces the distributions of the samples to be the
     same on the basis of the quantiles of the samples by replacing each point of a
-    sample with the mean of the corresponding quantile.
-    This is applicable for large datasets with only few changes but will introduce
-    errors if the rank assumption is violated i.e. if there are large variations
-    across groups to compare. See [2].
+    sample with the mean of the corresponding quantile. This is applicable for large
+    datasets with only few changes but will introduce errors if the rank assumption
+    is violated, i.e. if there are large variations across groups to compare. See [2].
+
+    The backends can produce different results for ties and missing values. qnorm
+    averages the quantiles occupied by tied values and propagates NaNs in the mean
+    sorted distribution, so additional normalized values can be NaN when the input
+    contains missing values. The R backend handles these cases differently.
 
     References
     ----------
@@ -138,39 +142,27 @@ def quantile_norm(
         plt.show()
 
     """
+    backend = str(backend).lower()
+    if backend not in ("r", "py"):
+        raise ValueError(
+            'Please supply either "r" or "py" as value for the backend arg'
+        )
+
     if "UID" not in df.columns:
         df["UID"] = range(1, df.shape[0] + 1)
 
     if not isinstance(cols, list):
         cols = cols.to_list()
 
-    # TODO: Check why python backend fails so poorly
-    # See https://github.com/bmbolstad/preprocessCore/blob/master/R/normalize.quantiles.R
     if backend == "py":
-        sub_df = df[cols + ["UID"]].copy()
-        idx = sub_df["UID"].values
-        sub_df = sub_df.drop("UID", axis=1)
-        sub_df.index = idx
-        # use numpy sort to sort columns independently
-        sub_df_sorted = pd.DataFrame(
-            np.sort(sub_df.values, axis=0), index=sub_df.index, columns=sub_df.columns
-        )
-        sub_df_mean = sub_df_sorted.mean(axis=1)
-        sub_df_mean.index = np.arange(1, len(sub_df_mean) + 1)
-        # Assign ranks across the cols, stack the cols so that a multiIndex series
-        # is created, map the sub_df_mean series on the series and unstack again
-        df_norm = (
-            sub_df.rank(axis=0, method="min")
-            .stack()
-            .astype(int)
-            .map(sub_df_mean)
-            .unstack()
-        )
-        res_cols = [f"{i}_normalized" for i in df_norm.columns]
-        df_norm.columns = res_cols
-        df_norm["UID"] = df_norm.index
-        print(df_norm)
-        df = df.merge(df_norm, on="UID", how="left")
+        import qnorm
+
+        # qnorm normalizes each sample (column); attach by position so duplicate
+        # indices or UIDs cannot reorder or multiply rows.
+        normalized = qnorm.quantile_normalize(df[cols], axis=1)
+        res_cols = [f"{i}_normalized" for i in cols]
+        df = df.copy()
+        df[res_cols] = normalized.to_numpy()
 
     elif backend == "r":
         RFUNCTIONS, R = r_helper.return_r_path()
@@ -200,11 +192,6 @@ def quantile_norm(
         os.remove(data_loc)
         os.remove(output_loc)
 
-    else:
-        raise (
-            Exception('Please supply either "r" or "py" as value for the backend arg')
-        )
-
     return (df, [i for i in res_cols if i != "UID"]) if return_cols else df
 
 
@@ -215,9 +202,8 @@ def vsn(
     invert: Union[list[int], None] = None,
     suffix: str = "_normalized",
     print_r: bool = False,
-    backend: Literal["R", "py"] = "R",
+    backend: Literal["r", "R", "py", "Py", "PY"] = "r",
 ):
-    # noinspection PyUnresolvedReferences
     r"""
     Perform Variance Stabilizing Normalization.
     VSN acts on raw intensities and returns the transformed intensities.
@@ -239,17 +225,17 @@ def vsn(
         The default is None.
     suffix : str, optional
         Suffix to be added to the column names of the normalized columns. The default is "_normalized".
-    backend : str, optional
-        'R' or 'py'. The default is "R" (case insensitive).
+    backend : {'r', 'py'}, optional
+        The default is 'r'. The value is case insensitive, so 'R' is also accepted.
 
-        - 'R': uses limma::normalizeVSN via a local R installation (as before).
+        - 'r': uses limma::normalizeVSN via a local R installation (as before).
         - 'py': uses the pure Python `vsn` package (https://pypi.org/project/vsn/), which
           implements vsn::justvsn() in NumPy/SciPy and reproduces the R results to
           floating-point precision, without requiring an R installation. Requires the
           `vsn` package to be installed, e.g. with `pip install vsn`.
     print_r : bool
         Whether to return output from the R command line. Default is False.
-        Only has an effect when backend='R'.
+        Only has an effect when backend='r'.
 
     Returns
     -------
@@ -300,7 +286,7 @@ def vsn(
     backend = str(backend).lower()
     if backend not in ("r", "py"):
         raise ValueError(
-            'Please supply either "R" or "py" as value for the backend arg'
+            'Please supply either "r" or "py" as value for the backend arg'
         )
 
     # generate a unique identifier to merge the dataframes after the transformation
@@ -338,7 +324,7 @@ def vsn(
             raise ImportError(
                 "vsn normalization with backend='py' requires the 'vsn' package "
                 "(https://pypi.org/project/vsn/). Install it with `pip install vsn`, "
-                "or use backend='R' (default) to run VSN through a local R installation."
+                "or use backend='r' (default) to run VSN through a local R installation."
             ) from e
 
         matrix = (
@@ -390,7 +376,6 @@ def cyclic_loess(
     return_cols: bool = False,
     print_r: bool = False,
 ):
-    # noinspection PyUnresolvedReferences
     r"""
     Perform cyclic Loess normalization.
 
