@@ -1,5 +1,9 @@
 import sys
 
+from ._cpu_check import warn_if_missing_cpu_features
+
+warn_if_missing_cpu_features()
+
 from . import common
 from . import decorators
 from . import r_helper
