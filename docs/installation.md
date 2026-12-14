@@ -67,6 +67,8 @@ If this happens to you, compile R without the ICU libraries using:
 
 R is only required for the functions that use the R backend; importing autoprot and using the purely Python-based functionality works without R. The vsn normalization (`autoprot.preprocessing.vsn`) can alternatively be run with a pure Python backend (`backend='py'`) instead of R (`backend='R'`, the default), based on the [vsn package](https://pypi.org/project/vsn/). It reproduces `limma::normalizeVSN`/`vsn::justvsn()` results to floating-point precision and requires no R installation. Install it via `pip install autoprot[vsn]` (or `pip install vsn`).
 
+Similarly, the limma moderated t-test (`autoprot.analysis.limma`) can be run with `backend='py'`, using the [limma_py package](https://github.com/wd1566/limma_py) (`pip install autoprot[limma]` or `pip install limma_py`). This backend needs no R installation and reproduces R limma results to floating-point precision for complete data. With missing values, the two backends may produce slightly different moderated statistics because limma_py does not implement limma's unequal-degrees-of-freedom variance moderation; it uses the legacy method instead.
+
 The path to the Rscript executable is only resolved when an R-backed function is called and can be provided in one of the following ways (highest precedence first):
 
 - From Python: `autoprot.set_r_path("/path/to/Rscript")`

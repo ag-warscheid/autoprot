@@ -40,6 +40,7 @@ dependencies = [
     "PlotlyLogo@git+https://github.com/aretaon/PlotlyLogo.git",
     "pyvenn@git+https://github.com/y9c/pyvenn.git",
     "ipykernel>=7.3.0",
+    "scipy-stubs~=1.17.1",
 ]
 
 [project.optional-dependencies]
@@ -60,6 +61,9 @@ testing = [
 ]
 vsn = [
     "vsn>=0.1.1",
+]
+limma = [
+    "limma_py>=0.1.0",
 ]
 
 [tool.setuptools.packages.find]

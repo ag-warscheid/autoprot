@@ -8,12 +8,15 @@ Autoprot Analysis Functions.
 """
 
 import os
+import warnings
+from typing import Literal
 
 import numpy as np
 import pandas as pd
 import seaborn as sns
 from gprofiler import GProfiler
 from matplotlib import pylab as pl
+from scipy.stats import t as t_dist
 from scipy.stats import ttest_1samp, ttest_ind
 from statsmodels.stats import multitest as mt
 
@@ -37,7 +40,6 @@ def ttest(
     alternative="two-sided",
     logged=True,
 ):
-    # noinspection PyUnresolvedReferences
     r"""
     Perform one or two sample ttest.
 
@@ -271,11 +273,12 @@ def limma(
     coef: str = None,
     print_r: bool = False,
     return_cols: bool = False,
+    backend: Literal["R", "py"] = "R",
 ):
     # sourcery skip: extract-method, inline-immediately-returned-variable
     # noinspection PyUnresolvedReferences
     r"""
-    Perform moderated ttest as implemented from R LIMMA.
+    Perform moderated ttest as implemented in R LIMMA.
 
     Parameters
     ----------
@@ -294,19 +297,48 @@ def limma(
         The coefficients serving as the basis for calculating p-vlaues and fold-changes from the eBayes.
         Must refer to design matrix colnames. If no custom design is specified the default coeficient is "coef".
         Differences are indicated e.g. by "CondA-CondB". See https://rdrr.io/bioc/limma/man/toptable.html for details.
+        With ``backend='R'`` the string is passed to limma's ``makeContrasts`` as-is. With
+        ``backend='py'`` it is passed to limma_py's ``make_contrasts``, which evaluates it as a
+        Python expression against the design matrix column names, so the column names of a
+        custom design must be valid Python identifiers for the contrasts to be parsed.
+        Note that limma_py parses the string with Python's ``eval``: do not pass untrusted
+        input as ``coef``.
         The default is None.
     print_r : bool, optional
         Whether to print the R output.
         The default is False.
+        Only has an effect when ``backend='R'``.
     return_cols : bool, optional
-        Whether to return the columns of the R output DataFrame.
+        Whether to return the columns of the output DataFrame excluding "UID".
+    backend : str, optional
+        'R' or 'py'. The default is "R" (case insensitive).
+
+        - 'R': uses the R limma package via a local R installation (as before).
+        - 'py': uses the pure Python `limma_py` package (https://github.com/wd1566/limma_py), which
+          re-implements limma in Python, without requiring an R installation. Requires the
+          `limma_py` package to be installed, e.g. with `pip install limma_py` (or `pip install
+          autoprot[limma]`).
+
+        Notes on the 'py' backend:
+
+        - limma_py does not implement the unequal-degrees-of-freedom variance moderation
+          (`fitFDistUnequalDF1`) that R limma applies to genes with different numbers of valid
+          observations (e.g. due to missing values). The 'py' backend therefore always uses the
+          legacy `fitFDist` path instead. logFC estimates agree between backends up to floating-point
+          precision (they are least-squares solutions to the same problem), but moderated t
+          statistics/p-values may differ from `backend='R'` whenever any gene has missing values.
+        - Non-numeric cells are treated as missing values (with a `UserWarning`); use np.nan or
+          clean the data upstream if that is not intended.
+        - Confidence intervals (CI.L/CI.R) and FDR-adjusted p-values (adj.P.Val) are computed
+          outside of limma_py in a way that matches the R output (NaN p-values are ignored when
+          adjusting).
 
     Returns
     -------
     df : pd.DataFrame
         The input dataframe with additional columns.
     list [str] | None
-        If return_cols is True, returns the columns of the R output DataFrame excluding "UID".
+        If return_cols is True, returns the columns of the output DataFrame excluding "UID".
 
     Notes
     -----
@@ -342,19 +374,19 @@ def limma(
         plt.show()
 
     """
-    # TODO: better handle coefficient extraction in R
     # check input dtypes
     if not isinstance(df, pd.DataFrame):
         raise TypeError("df must be a pandas DataFrame")
+    if df.shape[0] == 0:
+        raise ValueError("df has no rows")
+
+    backend = str(backend).lower()
+    if backend not in ("r", "py"):
+        raise ValueError(
+            'Please supply either "R" or "py" as value for the backend argument'
+        )
 
     df = df.copy()
-    d = os.getcwd()
-
-    RFUNCTIONS, R = r_helper.return_r_path()
-
-    data_loc, output_loc, hashstring = r_helper.generate_paths_for_r(
-        df, reps, write_csv=False, return_hash=True, tool="_limma"
-    )
 
     # limma handles fold-change calculation opposite to all other autoprot tools
     # this changes the order for function consistency
@@ -363,6 +395,29 @@ def limma(
 
     if "UID" not in df.columns:
         df["UID"] = range(1, df.shape[0] + 1)
+
+    if backend == "py":
+        if print_r:
+            warnings.warn(
+                "print_r has no effect when backend='py' (no R output is produced)",
+                stacklevel=2,
+            )
+        return _limma_py(
+            df,
+            reps,
+            cond=cond,
+            custom_design=custom_design,
+            coef=coef,
+            return_cols=return_cols,
+        )
+
+    d = os.getcwd()
+
+    RFUNCTIONS, R = r_helper.return_r_path()
+
+    data_loc, output_loc, hashstring = r_helper.generate_paths_for_r(
+        df, reps, write_csv=False, return_hash=True, tool="_limma"
+    )
 
     # flatten in case of two sample
     pp.to_csv(df[["UID"] + list(pl.flatten(reps))], data_loc)
@@ -439,6 +494,176 @@ def limma(
             if custom_design is None
             else [data_loc, output_loc]
         ),
+        return_cols=return_cols,
+    )
+
+
+def _limma_py(
+    df: pd.DataFrame,
+    reps: list,
+    cond: str = "",
+    custom_design: str = None,
+    coef: str = None,
+    return_cols: bool = False,
+):
+    """
+    Perform the limma analysis using the pure Python `limma_py` package.
+
+    This is the implementation behind ``backend='py'`` in `limma`. ``df`` is expected
+    to already carry a "UID" column and ``reps`` to already have been ordered according
+    to the limma convention of `limma`.
+    """
+    try:
+        import limma_py
+    except ImportError as e:
+        raise ImportError(
+            "limma with backend='py' requires the 'limma_py' package "
+            "(https://github.com/wd1566/limma_py). Install it with `pip install limma_py` "
+            "(or `pip install autoprot[limma]`), or use backend='R' (default) to run "
+            "limma through a local R installation."
+        ) from e
+
+    flat_reps = list(pl.flatten(reps))
+
+    # build the design matrix (mirrors the R implementation)
+    if custom_design is None:
+        # if two lists are provided with reps, this likely is a twoSample test
+        if isinstance(reps[0], list) and len(reps) == 2:
+            print("LIMMA: Assuming a two sample test with:")
+            print("Sample 1: {}".format(", ".join(["\n\t" + x for x in reps[0]])))
+            print("Sample 2: {}".format(", ".join(["\n\t" + x for x in reps[1]])))
+            design = pd.DataFrame(
+                {
+                    "Intercept": [1] * (len(reps[0]) + len(reps[1])),
+                    "coef": [0] * len(reps[0]) + [1] * len(reps[1]),
+                }
+            )
+            print("Using design matrix:\n")
+            print(design.to_markdown())
+        else:
+            print("LIMMA: Assuming a one sample test")
+            # design corresponding to a unit vector, i.e. the arrays are treated as replicates
+            design = pd.DataFrame({"coef": [1] * len(flat_reps)})
+    else:
+        print("LIMMA: Assuming a custom design test with:")
+        print(f"Design specified at {custom_design}")
+        print("Columns: {}".format("\n\t".join(flat_reps)))
+        design = pd.read_csv(custom_design, sep="\t")
+        print("Using design matrix:\n")
+        print(design.to_markdown())
+
+    if design.shape[0] != len(flat_reps):
+        raise ValueError(
+            f"The design matrix has {design.shape[0]} rows but {len(flat_reps)} samples "
+            "were passed in `reps`. Each row of the design matrix must correspond to one "
+            "sample."
+        )
+
+    # expression matrix: genes (rows, indexed by UID) x samples (columns)
+    sub = df.set_index("UID")[flat_reps]
+    numeric = sub.apply(pd.to_numeric, errors="coerce")
+    bad_cols = [c for c in flat_reps if (sub[c].notna() & numeric[c].isna()).any()]
+    if bad_cols:
+        n_bad = int(sum((sub[c].notna() & numeric[c].isna()).sum() for c in bad_cols))
+        warnings.warn(
+            f"{n_bad} non-numeric value(s) in column(s) {bad_cols} were treated as missing "
+            "data. Cast them explicitly or clean them upstream if this is not intended.",
+            stacklevel=2,
+        )
+    expr = pd.DataFrame(
+        numeric.to_numpy(dtype=np.float64),
+        index=sub.index,
+        columns=flat_reps,
+    )
+
+    # TODO: Revisit upstream lmFit's empty-slice warning for all-missing rows.
+    fit = limma_py.lmFit(expr, design)
+
+    # TODO: Use unequal-df moderation when limma_py supports fitFDistUnequalDF1.
+    # limma_py does not implement the unequal degrees of freedom variance moderation
+    # (fitFDistUnequalDF1) that R limma applies when genes have different numbers of
+    # valid observations (e.g. due to missing values). The legacy fitFDist path handles
+    # unequal residual degrees of freedom and is used instead.
+    df_resid = np.asarray(fit["df_residual"], dtype=float)
+    if df_resid.size and np.any(df_resid != df_resid[0]):
+        warnings.warn(
+            "Some genes have different residual degrees of freedom (e.g. due to missing "
+            "values). limma_py does not implement limma's fitFDistUnequalDF1, so the "
+            "legacy fitFDist variance moderation is used instead; moderated statistics "
+            "may differ slightly from backend='R'.",
+            stacklevel=2,
+        )
+
+    if coef:
+        # TODO: Track an upstream fix for make_contrasts using eval; untrusted coef
+        # strings can execute arbitrary Python code.
+        try:
+            contrasts = limma_py.make_contrasts(coef, levels=design)
+        except Exception as e:
+            raise ValueError(
+                f"Contrast {coef!r} could not be parsed against the design matrix "
+                f"columns {list(design.columns)}. With backend='py', limma_py evaluates "
+                "the contrast as a Python expression, so design matrix column names "
+                f"must be valid Python identifiers. Original error: {e}"
+            ) from e
+        # TODO: Track upstream replacement of np.matrix in contrasts_fit, which
+        # currently emits NumPy deprecation warnings.
+        fit = limma_py.contrasts_fit(fit, contrasts)
+        # TODO: Track upstream eBayes' bitwise inversion of bools, deprecated in
+        # Python and scheduled for removal in Python 3.16.
+        eb = limma_py.eBayes(fit, legacy=True)
+        coef_col = 0  # the contrast matrix replaces the original coefficients
+    else:
+        eb = limma_py.eBayes(fit, legacy=True)
+        if "coef" in design.columns:
+            coef_col = list(design.columns).index("coef")
+        else:
+            raise ValueError(
+                "limma with a custom design requires either a column called 'coef' in the "
+                f"design matrix or an explicit `coef` argument (e.g. 'CondA-CondB'). "
+                f"Design columns: {list(design.columns)}"
+            )
+
+    # extract results for all genes preserving the input row order
+    n_genes = expr.shape[0]
+    res = limma_py.toptable(
+        eb, coef=[coef_col], number=n_genes, sort_by="none", adjust_method="BH"
+    )
+
+    # TODO: Use limma_py's adjusted p-values if upstream handles missing p-values.
+    # limma_py propagates NaN p-values to the adjusted p-values; adjust ignoring
+    # NaN p-values instead (matching R's p.adjust)
+    pvals = res["P.Value"].to_numpy(dtype=np.float64)
+    adj = np.full(n_genes, np.nan)
+    ok = ~np.isnan(pvals)
+    if ok.any():
+        adj[ok] = mt.multipletests(pvals[ok], method="fdr_bh")[1]
+    res["adj.P.Val"] = adj
+
+    # TODO: Use limma_py's confint when its confidence-interval path is fixed.
+    # confidence intervals (limma_py's confint code path is not usable; computed here
+    # the same way limma computes them: logFC +/- t_{0.975, df_total} * SE)
+    stdev_unscaled = np.asarray(eb["stdev_unscaled"], dtype=np.float64)
+    s2_post = np.asarray(eb["s2_post"], dtype=np.float64).reshape(-1)
+    df_total = np.asarray(eb["df_total"], dtype=np.float64).reshape(-1)
+    se = np.sqrt(s2_post) * stdev_unscaled[:, coef_col]
+    margin = se * t_dist.ppf(0.975, df_total)
+    logfc = res["logFC"].to_numpy(dtype=np.float64)
+    res["CI.L"] = logfc - margin
+    res["CI.R"] = logfc + margin
+
+    res = res.drop(columns=["ID"], errors="ignore")
+    res["UID"] = df["UID"].to_numpy()
+
+    # match the column order of the R backend output
+    ordered = ["logFC", "CI.L", "CI.R", "AveExpr", "t", "P.Value", "adj.P.Val", "B"]
+    res = res[[c for c in ordered if c in res.columns] + ["UID"]]
+
+    return r_helper.merge_data_from_r(
+        res,
+        df,
+        cond,
+        locs_to_remove=[],
         return_cols=return_cols,
     )
 

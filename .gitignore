@@ -158,9 +158,6 @@ docs/_build/*
 # R
 .Rhistory
 
-# testing for dev
-/testing
-
 # data downloaded with exammples
 /examples/*.zip
 # downloaded databases
@@ -176,3 +173,4 @@ docs/_build/*
 # pixi environments
 .pixi/*
 !.pixi/config.toml
+/playground/
