@@ -63,7 +63,9 @@ def two_sample_df():
 
 
 def test_one_sample_output_columns(one_sample_df):
-    res = ana.limma(df=one_sample_df, reps=[["r1", "r2", "r3"]], cond="_os", backend="py")
+    res = ana.limma(
+        df=one_sample_df, reps=[["r1", "r2", "r3"]], cond="_os", backend="py"
+    )
     expected = list(one_sample_df.columns) + [c + "_os" for c in EXPECTED_SUFFIX_COLS]
     assert list(res.columns) == expected
     assert res.shape == (one_sample_df.shape[0], len(expected))
@@ -141,9 +143,7 @@ def test_row_order_preserved(two_sample_df):
         ["b1", "b2", "b3"]
     ].mean(axis=1)
     assert np.allclose(res["logFC"], expected)
-    pd.testing.assert_frame_equal(
-        res[list(two_sample_df.columns)], two_sample_df
-    )
+    pd.testing.assert_frame_equal(res[list(two_sample_df.columns)], two_sample_df)
 
 
 def test_shuffled_input_rows_get_matching_results(two_sample_df):
@@ -183,9 +183,7 @@ def test_existing_uid_column_is_respected():
 def test_non_default_index_preserved(two_sample_df):
     df = two_sample_df.copy()
     df.index = [f"gene_{i}" for i in range(len(df))]
-    res = ana.limma(
-        df=df, reps=[["a1", "a2", "a3"], ["b1", "b2", "b3"]], backend="py"
-    )
+    res = ana.limma(df=df, reps=[["a1", "a2", "a3"], ["b1", "b2", "b3"]], backend="py")
     assert list(res.index) == list(df.index)
 
 
@@ -196,8 +194,11 @@ def test_non_default_index_preserved(two_sample_df):
 
 def test_return_cols_one_sample(one_sample_df):
     out = ana.limma(
-        df=one_sample_df, reps=[["r1", "r2", "r3"]], cond="_rc",
-        backend="py", return_cols=True,
+        df=one_sample_df,
+        reps=[["r1", "r2", "r3"]],
+        cond="_rc",
+        backend="py",
+        return_cols=True,
     )
     assert isinstance(out, tuple) and len(out) == 2
     res, cols = out
