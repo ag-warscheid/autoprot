@@ -25,9 +25,8 @@ from scipy import stats
 from scipy.stats import pearsonr, spearmanr
 from sklearn.metrics import auc
 
-from autoprot import r_helper, common
+from autoprot import common
 
-RFUNCTIONS, R = r_helper.return_r_path()
 # defines which functions are exposed at the module level
 __all__ = [
     "log",

@@ -17,10 +17,8 @@ import pandas as pd
 import requests
 from Bio import Align
 
-from autoprot import r_helper, common
+from autoprot import common
 from autoprot.decorators import report
-
-RFUNCTIONS, R = r_helper.return_r_path()
 
 # defines which functions are exposed at the module level
 __all__ = [

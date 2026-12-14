@@ -65,7 +65,11 @@ If this happens to you, compile R without the ICU libraries using:
 
 ## Linking R with autoprot
 
-Once you run autoprot, it will generate an autoprot.conf file in which you have to define the paths to your Rscript executable and to the RFunctions.R file inside the autoprot directory.
+R is only required for the functions that use the R backend; importing autoprot and using the purely Python-based functionality works without R. The path to the Rscript executable is only resolved when an R-backed function is called and can be provided in one of the following ways (highest precedence first):
+
+- From Python: `autoprot.set_r_path("/path/to/Rscript")`
+- Via the `AUTOPROT_R` environment variable, e.g. `AUTOPROT_R=/path/to/Rscript uv run python my_script.py`
+- Via an autoprot.conf file in the autoprot package directory. This file is generated the first time an R-backed function is used; define the paths to your Rscript executable and to the RFunctions.R file inside the autoprot directory.
 Run autoprot again and it will use the paths from the edited file.
 Autoprot uses several R libraries that it will attempt to automatically install if they are not present.
 

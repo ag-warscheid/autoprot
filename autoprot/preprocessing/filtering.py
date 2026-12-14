@@ -13,10 +13,7 @@ from typing import Literal
 import numpy as np
 import pandas as pd
 
-from autoprot import r_helper
 from autoprot.decorators import report
-
-RFUNCTIONS, R = r_helper.return_r_path()
 
 # defines which functions are exposed at the module level
 __all__ = [

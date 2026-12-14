@@ -21,7 +21,6 @@ from autoprot import preprocessing as pp
 from autoprot import r_helper
 
 gp = GProfiler(user_agent="autoprot", return_dataframe=True)
-RFUNCTIONS, R = r_helper.return_r_path()
 
 # check where this is actually used and make it local
 cmap = sns.diverging_palette(150, 275, s=80, l=55, n=9)
@@ -351,6 +350,8 @@ def limma(
     df = df.copy()
     d = os.getcwd()
 
+    RFUNCTIONS, R = r_helper.return_r_path()
+
     data_loc, output_loc, hashstring = r_helper.generate_paths_for_r(
         df, reps, write_csv=False, return_hash=True, tool="_limma"
     )
@@ -488,6 +489,8 @@ def rank_prod(
     p values, but care should be taken to name these values accordingly.
 
     """
+
+    RFUNCTIONS, R = r_helper.return_r_path()
 
     data_loc, output_loc = r_helper.generate_paths_for_r(
         df, reps, write_csv=False, tool="_rank_prod"

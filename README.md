@@ -56,9 +56,10 @@ cd R-4.5.3
 make
 ```
 
-- Start autoprot by importing it from any Python console you like. It will generate an autoprot.conf file in the autoprot package directory that you need to edit.
-  - Insert the path to your Rscript executable that you just installed as value for the R variable
-  - The RFunctions variable should point the RFunctions.R file from autoprot.
+- R is only required for the functions that use the R backend; all other functionality works without R. Configure the path to your Rscript executable in one of the following ways (highest precedence first):
+  - From Python: `autoprot.set_r_path("/path/to/Rscript")`
+  - Via the `AUTOPROT_R` environment variable (convenient for e.g. `uv run`): `AUTOPROT_R=/path/to/Rscript uv run python my_script.py`
+  - With an `autoprot.conf` file in the autoprot package directory. This file is generated the first time an R-backed function is used. Set the `R` variable to your Rscript executable; `RFUNCTIONS` should point to the `RFunctions.R` file from autoprot.
 - You can now either try to start using autoprot (it will automatically install required R packages) or manually trigger the install (recommended).
   - For this open your R console and start Functions.R with Rscript
 

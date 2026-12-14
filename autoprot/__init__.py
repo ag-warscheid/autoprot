@@ -12,6 +12,8 @@ __license__ = "BSD-3-Clause"
 module_pointer = sys.modules[__name__]
 # we can explicitly make assignments on it
 module_pointer.check_r_install = False
+# expose the runtime configuration helper at the top level
+module_pointer.set_r_path = r_helper.set_r_path
 # write the environment.txt file
 common.generate_environment_txt()
 

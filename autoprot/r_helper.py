@@ -7,6 +7,9 @@ import pandas as pd
 # this is a pointer to the module object instance itself.
 module_pointer = __import__(__name__.split(".")[0])
 config_dir = {}
+# paths explicitly passed via set_r_path(); these take precedence over the
+# AUTOPROT_R environment variable and the autoprot.conf file.
+_runtime_config = {}
 
 
 def generate_paths_for_r(df, cols, write_csv=True, return_hash=False, tool=""):
@@ -97,44 +100,143 @@ def merge_data_from_r(
     return df
 
 
-def check_r_install():
+def _resolve_rscript_path(r_path):
+    """
+    Resolve the path to the Rscript executable.
+
+    ``r_path`` may point to the Rscript executable itself or to an R
+    installation directory (the executable is then looked up in its ``bin``
+    folder).
+    """
+    r_path = os.fspath(r_path)
+
+    if os.path.isdir(r_path):
+        for rel in ("bin/Rscript", "bin/Rscript.exe", "Rscript", "Rscript.exe"):
+            candidate = os.path.join(r_path, rel)
+            if os.path.isfile(candidate):
+                return candidate
+        raise FileNotFoundError(
+            f"Could not find an Rscript executable in the R installation directory "
+            f"{r_path!r}."
+        )
+
+    return r_path
+
+
+def set_r_path(r_path, rfunctions=None):
+    """
+    Configure the path to the Rscript executable at runtime.
+
+    Paths set here take precedence over the ``AUTOPROT_R`` environment variable
+    and the ``autoprot.conf`` file. This allows autoprot to be used without
+    creating or editing a config file (e.g. when running via ``uv``).
+
+    Parameters
+    ----------
+    r_path : str or os.PathLike
+        Path to the ``Rscript`` executable (not the ``R`` executable) or to an R
+        installation directory.
+    rfunctions : str or os.PathLike, optional
+        Path to the ``RFunctions.R`` file. Defaults to the file shipped with
+        autoprot, so this usually does not need to be set.
+
+    Examples
+    --------
+    >>> import autoprot as ap
+    >>> ap.set_r_path("/usr/bin/Rscript")
+    """
+    resolved = _resolve_rscript_path(r_path)
+    if not os.path.isfile(resolved):
+        raise FileNotFoundError(
+            f"Could not find an Rscript executable at {resolved!r}. Install R "
+            f"(https://cran.r-project.org/) or point autoprot.set_r_path() to the "
+            f"Rscript executable (not the R executable)."
+        )
+
+    _runtime_config["R"] = resolved
+
+    if rfunctions is not None:
+        rfunctions = os.fspath(rfunctions)
+        if not os.path.isfile(rfunctions):
+            raise FileNotFoundError(
+                f"Could not find the RFunctions.R file at {rfunctions!r}."
+            )
+        _runtime_config["RFUNCTIONS"] = rfunctions
+
+    # force the R installation to be re-checked on next use
+    module_pointer.check_r_install = False
+
+
+def _load_config():
+    """
+    Merge the available configuration sources into ``config_dir``.
+
+    Precedence (lowest to highest): built-in defaults, ``autoprot.conf``,
+    ``AUTOPROT_R`` environment variable, :func:`set_r_path`.
+    """
     base_path = str(os.path.join(os.path.dirname(os.path.realpath(__file__))))
+    merged = {"RFUNCTIONS": os.path.join(base_path, "RFunctions.R")}
 
-    if not os.path.isfile(os.path.join(base_path, "autoprot.conf")):
-        # check if you have write permissions
-        if not os.access(os.path.join(base_path, "autoprot.conf"), os.W_OK):
-            raise OSError(
-                f"Could not create autoprot.conf file at {os.path.join(base_path, 'autoprot.conf')}. "
-                f"Please create a file with the following content and place at this dir:"
-                f" \n R = PATH_TO_RSCRIPT\nRFUNCTIONS = {os.path.join(base_path, 'RFunctions.R')}"
-            )
-        else:
-            with open(os.path.join(base_path, "autoprot.conf"), "w") as wf:
-                wf.write(
-                    f"R = PATH_TO_RSCRIPT\nRFUNCTIONS = {os.path.join(base_path, 'RFunctions.R')}"
-                )
-            raise OSError(
-                "No R installation configured. Generated autoprot.conf. Please edit and try again."
-            )
-    else:
-        with open(os.path.join(base_path, "autoprot.conf"), "r") as rf:
+    conf_loc = os.path.join(base_path, "autoprot.conf")
+    if os.path.isfile(conf_loc):
+        with open(conf_loc, "r") as rf:
             for line in rf:
-                split_line = [x.strip() for x in line.split("=")]
-                if len(split_line) == 2:
-                    k, v = [x.strip() for x in line.split("=")]
-                    global config_dir  # we want to change config_dir in the global scope
-                    config_dir[k] = v
+                split_line = [x.strip() for x in line.split("=", 1)]
+                if len(split_line) == 2 and split_line[0]:
+                    merged[split_line[0]] = split_line[1]
 
-    if "RSCRIPT" in config_dir.keys():
+    if "RSCRIPT" in merged.keys():
         print(
             "WARNING: The syntax of autoprot.conf has changed. Please adapt your paths accordingly."
         )
 
-    if not os.path.isfile(config_dir["R"]):
+    env_r = os.environ.get("AUTOPROT_R")
+    if env_r:
+        merged["R"] = env_r
+
+    merged.update(_runtime_config)
+    config_dir.clear()
+    config_dir.update(merged)
+    return base_path
+
+
+def check_r_install():
+    base_path = _load_config()
+
+    r_path = config_dir.get("R")
+    if not r_path or r_path == "PATH_TO_RSCRIPT":
+        conf_loc = os.path.join(base_path, "autoprot.conf")
+        if not os.path.isfile(conf_loc):
+            # check if you have write permissions
+            if not os.access(base_path, os.W_OK):
+                raise OSError(
+                    f"Could not create autoprot.conf file at {conf_loc}. "
+                    f"Please create a file with the following content and place at this dir:"
+                    f" \n R = PATH_TO_RSCRIPT\nRFUNCTIONS = {config_dir['RFUNCTIONS']}\n"
+                    f"Alternatively configure R at runtime with "
+                    f"autoprot.set_r_path('/path/to/Rscript')."
+                )
+            with open(conf_loc, "w") as wf:
+                wf.write(
+                    f"R = PATH_TO_RSCRIPT\nRFUNCTIONS = {config_dir['RFUNCTIONS']}"
+                )
         raise OSError(
-            "The R variable should point to the Rscript executable. Make sure that it is not the R executable."
-            "The currently configured path is: " + config_dir["R"]
+            "No R installation configured. Install R (https://cran.r-project.org/) "
+            f"and set the 'R' variable in {conf_loc} to the Rscript executable "
+            "(not the R executable), or configure it at runtime with "
+            "autoprot.set_r_path('/path/to/Rscript')."
         )
+
+    resolved_r = _resolve_rscript_path(r_path)
+    if not os.path.isfile(resolved_r):
+        raise OSError(
+            f"R/Rscript executable not found at {resolved_r!r}. Please install R "
+            "(https://cran.r-project.org/) or update the 'R' variable in "
+            f"{os.path.join(base_path, 'autoprot.conf')} (or use "
+            "autoprot.set_r_path()) to point to the Rscript executable "
+            "(not the R executable)."
+        )
+    config_dir["R"] = resolved_r
 
     if not os.path.isfile(config_dir["RFUNCTIONS"]):
         raise OSError(

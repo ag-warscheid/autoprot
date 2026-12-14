@@ -16,8 +16,6 @@ import pandas as pd
 from autoprot import preprocessing as pp
 from autoprot import r_helper
 
-RFUNCTIONS, R = r_helper.return_r_path()
-
 # defines which functions are exposed at the module level
 __all__ = ["loading_norm", "quantile_norm", "vsn", "cyclic_loess", "norm_to_prot"]
 
@@ -175,6 +173,8 @@ def quantile_norm(
         df = df.merge(df_norm, on="UID", how="left")
 
     elif backend == "r":
+        RFUNCTIONS, R = r_helper.return_r_path()
+
         data_loc, output_loc = r_helper.generate_paths_for_r(
             df, cols, tool="_quantile_norm"
         )
@@ -282,6 +282,8 @@ def vsn(
         vis.boxplot(phos_lfq, reps=[log_cols, norm_cols], compare=True)
 
     """
+    RFUNCTIONS, R = r_helper.return_r_path()
+
     # generate a unique identifier to merge the dataframes after the transformation
     if "UID" not in df.columns:
         df["UID"] = range(1, df.shape[0] + 1)
@@ -397,6 +399,8 @@ def cyclic_loess(
         plt.show()
 
     """
+    RFUNCTIONS, R = r_helper.return_r_path()
+
     data_loc, output_loc = r_helper.generate_paths_for_r(df, cols, tool="_cyclic_loess")
 
     command = [

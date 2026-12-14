@@ -16,8 +16,6 @@ import pandas as pd
 from autoprot import preprocessing as pp
 from autoprot import r_helper
 
-RFUNCTIONS, R = r_helper.return_r_path()
-
 # defines which functions are exposed at the module level
 __all__ = ["imp_min_prob", "imp_median", "imp_seq", "dima"]
 # =============================================================================
@@ -322,6 +320,8 @@ def imp_seq(
         Columns that were imputed.
 
     """
+    RFUNCTIONS, R = r_helper.return_r_path()
+
     data_loc, output_loc = r_helper.generate_paths_for_r(df, cols, tool="_imp_seq")
 
     command = [
@@ -468,6 +468,8 @@ def dima(
             "Your dataframe does not contain missing values. Will return as is."
         )
     df = df.copy(deep=True)
+
+    RFUNCTIONS, R = r_helper.return_r_path()
 
     data_loc, output_loc = r_helper.generate_paths_for_r(df, cols, tool="_dima")
 
