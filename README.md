@@ -56,7 +56,7 @@ cd R-4.5.3
 make
 ```
 
-- R is only required for the functions that use the R backend; all other functionality works without R. Configure the path to your Rscript executable in one of the following ways (highest precedence first):
+- R is only required for the functions that use the R backend; all other functionality works without R. Note that the vsn normalization can also be run with a pure Python backend (`backend='py'` instead of the default `backend='R'`) via the [vsn package](https://pypi.org/project/vsn/) (`pip install autoprot[vsn]`), which reproduces the R results to floating-point precision and needs no R installation. Configure the path to your Rscript executable in one of the following ways (highest precedence first):
   - From Python: `autoprot.set_r_path("/path/to/Rscript")`
   - Via the `AUTOPROT_R` environment variable (convenient for e.g. `uv run`): `AUTOPROT_R=/path/to/Rscript uv run python my_script.py`
   - With an `autoprot.conf` file in the autoprot package directory. This file is generated the first time an R-backed function is used. Set the `R` variable to your Rscript executable; `RFUNCTIONS` should point to the `RFunctions.R` file from autoprot.

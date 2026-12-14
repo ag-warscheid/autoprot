@@ -58,6 +58,9 @@ testing = [
     "ruff",
     "pytest"
 ]
+vsn = [
+    "vsn>=0.1.1",
+]
 
 [tool.setuptools.packages.find]
 include = ["autoprot", "autoprot.preprocessing", "autoprot.analysis", "autoprot.visualization",

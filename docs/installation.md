@@ -65,7 +65,9 @@ If this happens to you, compile R without the ICU libraries using:
 
 ## Linking R with autoprot
 
-R is only required for the functions that use the R backend; importing autoprot and using the purely Python-based functionality works without R. The path to the Rscript executable is only resolved when an R-backed function is called and can be provided in one of the following ways (highest precedence first):
+R is only required for the functions that use the R backend; importing autoprot and using the purely Python-based functionality works without R. The vsn normalization (`autoprot.preprocessing.vsn`) can alternatively be run with a pure Python backend (`backend='py'`) instead of R (`backend='R'`, the default), based on the [vsn package](https://pypi.org/project/vsn/). It reproduces `limma::normalizeVSN`/`vsn::justvsn()` results to floating-point precision and requires no R installation. Install it via `pip install autoprot[vsn]` (or `pip install vsn`).
+
+The path to the Rscript executable is only resolved when an R-backed function is called and can be provided in one of the following ways (highest precedence first):
 
 - From Python: `autoprot.set_r_path("/path/to/Rscript")`
 - Via the `AUTOPROT_R` environment variable, e.g. `AUTOPROT_R=/path/to/Rscript uv run python my_script.py`
