@@ -49,7 +49,8 @@ input <- args[2]
 output <- args[3]
 # args[4]
 # limma:  design/kind of test for limma
-# rankProd: class labels of the samples
+# rankProd: class labels of the samples, optionally followed by '#<method>'
+#           where method is 'product' or 'sum' (missing means 'sum')
 # DIMA:   list of column headers for comparison of t statistic (joined with ,)
 # args[5]
 # limma:  location of design file for limma
@@ -269,23 +270,50 @@ cyclicLOESS <- function(dfv) {
 }
 
 rankprod <- function(dfv) {
-  data.cl.sub <- unlist(strsplit(x = args[4], split = ','))
+  # args[4] carries the class labels of the samples, optionally followed by a
+  # '#' + method suffix, e.g. '0,1,1#product' or '0,1,1#sum'.
+  # The method selects RankProd's calculateProduct argument:
+  #   'product' -> calculateProduct = TRUE  (geometric mean rank, column "RP")
+  #   'sum'     -> calculateProduct = FALSE (arithmetic mean rank, column "RS")
+  # If the suffix is missing, the historical 'sum' behavior is preserved.
+  label_arg <- args[4]
+  method <- "sum"
+  if (grepl("#", label_arg, fixed = TRUE)) {
+    parts <- strsplit(label_arg, "#", fixed = TRUE)[[1]]
+    if (length(parts) != 2) {
+      stop("rankProd: malformed class label argument '", label_arg,
+           "'. Expected '<labels>#<method>' with method 'product' or 'sum'.")
+    }
+    label_arg <- parts[1]
+    method <- tolower(trimws(parts[2]))
+    if (method == "") method <- "sum"
+  }
+  if (!method %in% c("product", "sum")) {
+    stop("rankProd: unknown method '", method, "'. Use 'product' or 'sum'.")
+  }
+  calculateProduct <- method == "product"
+
+  data.cl.sub <- trimws(unlist(strsplit(x = label_arg, split = ',', fixed = TRUE)))
   data.origin.sub <- rep(1, NCOL(dfv))
   data.sub <- as.matrix(dfv)
 
   RP.out <- RP.advance(data.sub, data.cl.sub, data.origin.sub, logged = TRUE,
-                       na.rm = TRUE, gene.names = df$`UID`, plot = FALSE, calculateProduct = FALSE,
+                       na.rm = TRUE, gene.names = df$`UID`, plot = FALSE,
+                       calculateProduct = calculateProduct,
                        rand = 1337)
 
-  RS <- RP.out$RSs[, 2]
+  # RP.advance returns $RSs for calculateProduct=FALSE and $RPs otherwise;
+  # the package performs its own internal rank capping in product mode.
+  stat <- if (calculateProduct) RP.out$RPs[, 2] else RP.out$RSs[, 2]
+  stat_name <- if (calculateProduct) "RP" else "RS"
   logFC <- RP.out$AveFC
   pval <- RP.out$pval
   pfp <- RP.out$pfp
 
-  res <- data.frame(RS, logFC, pval, pfp)
+  res <- data.frame(stat, logFC, pval, pfp)
   res$UID <- rownames(res)
 
-  colnames(res) <- c("RS", "logFC", "PValue_class1<class2", "PValue_class1>class2",
+  colnames(res) <- c(stat_name, "logFC", "PValue_class1<class2", "PValue_class1>class2",
                      "adj.P.Val_class1<class2", "adj.P.Val_class1>class2", "UID")
   write.table(res, output, sep = '\t')
 }

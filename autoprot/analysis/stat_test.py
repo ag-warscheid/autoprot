@@ -669,21 +669,29 @@ def _limma_py(
 
 
 def rank_prod(
-    df, reps, cond="", print_r=False, correct_fc=True, min_vv=1, return_cols=False
+    df,
+    reps,
+    cond="",
+    print_r=False,
+    correct_fc=True,
+    min_vv=1,
+    return_cols=False,
+    backend: Literal["r", "R", "py", "Py", "PY"] = "r",
+    method: Literal["product", "sum"] = "product",
 ):
     """
-    Perform RankProd test as in R RankProd package.
+    Perform rank product or rank sum testing as in the R RankProd package.
 
-    At the moment one sample test only.
-    Test for up and downregulated genes separately therefore returns two p values.
+    Supports one- and two-sample tests. Up- and downregulated genes are tested
+    separately, yielding two p-values.
 
     Parameters
     ----------
     df : pd.DataFrame
         Input dataframe.
-    reps : list of lists of str
-        Column names of the replicates.
-        Common replicates are grouped together in a single list.
+    reps : list of str or list of lists of str
+        Replicate column names. Use a flat list for a one-sample test, or two
+        lists for a two-sample test.
     cond : str, optional
         Term to append to the newly generated colnames.
         The default is "".
@@ -699,28 +707,58 @@ def rank_prod(
         Minimum number of valid values for a row to be considered.
         The default is 1.
     return_cols : bool, optional
-        Whether to return the columns of the R output DataFrame.
+        Whether to return the names of the added columns.
+    backend : {'r', 'py'}, optional
+        Use R (the default) or the Python implementation. ``print_r`` only
+        applies to the R backend.
+    method : {'product', 'sum'}, optional
+        Perform the RankProd rank-product test (the default) or the legacy
+        rank-sum test. ``sum`` reports the arithmetic mean rank as ``RS``;
+        ``product`` reports its geometric counterpart as ``RP``.
 
     Returns
     -------
     df : pd.DataFrame
         Input dataframe with additional columns from RankProd.
 
-
     Notes
     -----
-    The adjusted p-values returned from the R backend are the percentage of
-    false positives calculated by the rankProd package. This is akin to corrected
-    p values, but care should be taken to name these values accordingly.
+    ``method='product'`` is the default; previous versions used the rank sum,
+    which remains available as ``method='sum'``. The reported statistic is the
+    geometric or arithmetic mean of the directional ranks respectively. Product
+    p-values use the geometric mean of RankProd's lower and upper bounds.
+    The adjusted p-values are percentages of false positives (PFP), not BH
+    adjusted p-values. RankProd breaks ties in input order. In two-sample
+    tests the Python and R implementations use different random number
+    generators for pairing replicates, so results can differ. Both backends
+    replace missing measurements with a pooled row median before ranking.
 
     """
 
-    RFUNCTIONS, R = r_helper.return_r_path()
+    backend = str(backend).lower()
+    method = str(method).lower()
+    if backend not in ("r", "py"):
+        raise ValueError(
+            'Please supply either "r" or "py" as value for the backend argument'
+        )
+    if method not in ("product", "sum"):
+        raise ValueError(
+            'Please supply either "product" or "sum" as value for the method argument'
+        )
+    if not reps:
+        raise ValueError("reps must contain at least one replicate")
+    if (
+        not isinstance(min_vv, (int, np.integer))
+        or isinstance(min_vv, (bool, np.bool_))
+        or min_vv < 1
+    ):
+        raise ValueError("min_vv must be a positive integer")
+    if isinstance(reps[0], list) and len(reps) == 1:
+        reps = reps[0]
+    if not reps or (isinstance(reps[0], list) and any(not group for group in reps)):
+        raise ValueError("each group must contain at least one replicate")
 
-    data_loc, output_loc = r_helper.generate_paths_for_r(
-        df, reps, write_csv=False, tool="_rank_prod"
-    )
-
+    df = df.copy()
     if "UID" not in df.columns:
         df["UID"] = range(1, df.shape[0] + 1)
 
@@ -731,7 +769,7 @@ def rank_prod(
     elif isinstance(reps[0], list) and len(reps) == 2:
         print("rankProd: Assuming a two sample test with:")
         enough_vvs = (df[reps[0]].notnull().sum(axis=1) >= min_vv) & (
-            df[reps[1]].notnull().any(axis=1) >= min_vv
+            df[reps[1]].notnull().sum(axis=1) >= min_vv
         )
 
         class_labels = [
@@ -753,30 +791,66 @@ def rank_prod(
         print(
             f"rankProd: {len(df) - enough_vvs.sum()} rows with less than {min_vv} valid values per rep were ignored"
         )
-    for_r = df[enough_vvs].copy()
-
-    # flatten in case of two sample
-    pp.to_csv(for_r[["UID"] + list(pl.flatten(reps))], data_loc)
-
-    command = [
-        R,
-        "--vanilla",
-        RFUNCTIONS,  # script location
-        "rankProd",  # functionName
-        data_loc,  # data location
-        output_loc,  # output file,
-        ",".join([str(x) for x in class_labels]),
+    selected = df[enough_vvs].copy()
+    result_columns = [
+        "RP" if method == "product" else "RS",
+        "logFC",
+        "PValue_class1<class2",
+        "PValue_class1>class2",
+        "adj.P.Val_class1<class2",
+        "adj.P.Val_class1>class2",
     ]
+    locs_to_remove = []
+    if backend == "py":
+        if print_r:
+            warnings.warn(
+                "print_r has no effect when backend='py' (no R output is produced)",
+                stacklevel=2,
+            )
+        from autoprot.analysis._rank_prod import _rank_prod_py_core
 
-    r_helper.run_r_command(command, print_r)
-
-    res = pp.read_csv(output_loc)
+        if selected.empty:
+            res = pd.DataFrame(columns=result_columns)
+        else:
+            group_sizes = (
+                (len(reps[0]), len(reps[1])) if isinstance(reps[0], list) else None
+            )
+            values = selected[list(pl.flatten(reps))].to_numpy(dtype=float)
+            res = pd.DataFrame(
+                _rank_prod_py_core(
+                    values,
+                    group_sizes,
+                    method="rank_product" if method == "product" else "rank_sum",
+                ),
+                columns=result_columns,
+            )
+        res["UID"] = selected["UID"].to_numpy()
+    elif selected.empty:
+        res = pd.DataFrame(columns=result_columns + ["UID"])
+    else:
+        RFUNCTIONS, R = r_helper.return_r_path()
+        data_loc, output_loc = r_helper.generate_paths_for_r(
+            df, reps, write_csv=False, tool="_rank_prod"
+        )
+        pp.to_csv(selected[["UID"] + list(pl.flatten(reps))], data_loc)
+        command = [
+            R,
+            "--vanilla",
+            RFUNCTIONS,
+            "rankProd",
+            data_loc,
+            output_loc,
+            ",".join([str(x) for x in class_labels]) + f"#{method}",
+        ]
+        r_helper.run_r_command(command, print_r)
+        res = pp.read_csv(output_loc)
+        locs_to_remove = [data_loc, output_loc]
 
     df, cols = r_helper.merge_data_from_r(
         res,
         df,
         cond,
-        locs_to_remove=[data_loc, output_loc],
+        locs_to_remove=locs_to_remove,
         return_cols=True,
     )
 
